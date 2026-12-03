@@ -39,9 +39,15 @@ eval_one() {
   local model_path=$1
   # ckpt-* directories only hold weights + config; the custom model code
   # comes from the base model.
-  if [[ ! -f "$model_path/modeling_llada.py" ]]; then
-    cp "$MODEL_PATH"/*.py "$model_path"/
-  fi
+  # Two evaluations of the same checkpoint can start together (two dataset
+  # versions), so copy under a private name and rename: neither job sees a
+  # half-written file or trips over the other's copy.
+  local src tmp
+  for src in "$MODEL_PATH"/*.py; do
+    [[ -f "$model_path/$(basename "$src")" ]] && continue
+    tmp="$model_path/.$(basename "$src").${SLURM_JOB_ID:-$$}.tmp"
+    cp "$src" "$tmp" && mv -f "$tmp" "$model_path/$(basename "$src")"
+  done
 
   local parent_dir base_name target_dir stem
   parent_dir=$(basename "$(dirname "$model_path")")

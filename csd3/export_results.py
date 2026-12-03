@@ -71,6 +71,23 @@ def collect_evals(runs):
     return rows
 
 
+def missing_evals(runs, evals):
+    """Saved checkpoints that have no result for a dataset their run is evaluated on.
+
+    A failed evaluation job leaves no other trace; one that is still queued
+    or running also shows up here until it finishes.
+    """
+    done = {(r["run"], r["checkpoint"], r["dataset"]) for r in evals}
+    rows = []
+    for ckpt in sorted(glob.glob(os.path.join(runs, "*", "ckpt-*"))):
+        if not os.path.isfile(os.path.join(ckpt, "config.json")):
+            continue
+        run, name = os.path.basename(os.path.dirname(ckpt)), os.path.basename(ckpt)
+        tags = ["math500", "math500-ankner"] if run.startswith("math500") else ["gsm8k"]
+        rows += [(run, name, tag) for tag in tags if (run, name, tag) not in done]
+    return rows
+
+
 def checkpoint_step(name):
     match = re.search(r"ckpt-(\d+)", name)
     return int(match.group(1)) if match else 0
@@ -216,6 +233,11 @@ def main():
         [[r["run"], r["checkpoint"], r["dataset"], f"{r['correct']}/{r['total']}", f"{r['accuracy']:.2f}"] for r in ordered],
     ))
 
+    missing = missing_evals(runs, evals)
+    if missing:
+        parts.append("\n## Checkpoints without an evaluation result (failed, queued or running)\n")
+        parts.append(markdown_table(["run", "checkpoint", "dataset"], missing))
+
     parts.append("\n## Training steps\n")
     keys = ["reward", "grad_norm", "sampled_groups", "accepted_groups", "valid_candidate_rate",
             "reused_groups", "gate_rejected_groups", "dlogp_abs"]
@@ -237,7 +259,8 @@ def main():
     ))
     with open(os.path.join(out_dir, "summary.md"), "w") as handle:
         handle.write("\n".join(parts) + "\n")
-    print(f"wrote {out_dir}/summary.md ({len(evals)} evals, {len(steps)} steps, {len(groups)} step-group rows)")
+    print(f"wrote {out_dir}/summary.md ({len(evals)} evals, {len(steps)} steps, {len(groups)} step-group rows, "
+          f"{len(missing)} checkpoint evaluations missing)")
 
 
 if __name__ == "__main__":

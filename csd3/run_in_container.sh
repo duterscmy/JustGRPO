@@ -14,11 +14,10 @@ MODEL_PATH=${MODEL_PATH:-$P/models/LLaDA-8B-Instruct}
 # drops it, so hand it to the container as HIP_VISIBLE_DEVICES.
 GPUS=${ROCR_VISIBLE_DEVICES:-${SLURM_JOB_GPUS:-0}}
 
-TMPBASE=/local
-[[ -d $TMPBASE && -w $TMPBASE ]] || TMPBASE=${TMPDIR:-/tmp}
-ENVFILE=$(mktemp "$TMPBASE/$USER-dttrl-env.XXXXXX")
 # An env file (not --env) because --env splits multi-GPU lists on commas.
-cat > "$ENVFILE" <<ENV
+# The node-local disk can be full (the file then ends up empty and the job
+# dies on a missing module), so take the first location that really holds it.
+ENVTEXT=$(cat <<ENV
 HIP_VISIBLE_DEVICES="$GPUS"
 HOME=$HOME
 HF_HOME=$P/cache/hf
@@ -33,6 +32,22 @@ TOKENIZERS_PARALLELISM=false
 GSM8K_PATH=${GSM8K_PATH:-openai/gsm8k}
 LLADA_TOKENIZER_PATH=${LLADA_TOKENIZER_PATH:-$MODEL_PATH}
 ENV
+)
+ENVFILE=
+for TMPBASE in /local "${TMPDIR:-/tmp}" /dev/shm "$P/cache/tmp"; do
+  mkdir -p "$TMPBASE" 2>/dev/null
+  [[ -d $TMPBASE && -w $TMPBASE ]] || continue
+  candidate=$(mktemp "$TMPBASE/$USER-dttrl-env.XXXXXX" 2>/dev/null) || continue
+  if printf '%s\n' "$ENVTEXT" > "$candidate" 2>/dev/null && [[ $(wc -c < "$candidate") -gt ${#ENVTEXT} ]]; then
+    ENVFILE=$candidate
+    break
+  fi
+  rm -f "$candidate"
+done
+if [[ -z $ENVFILE ]]; then
+  echo "run_in_container.sh: no writable place for the environment file" >&2
+  exit 1
+fi
 apptainer exec --rocm --cleanenv -B /rds -B "$TMPBASE" --pwd "$REPO" --env-file "$ENVFILE" "$SIF" "$@"
 rc=$?
 rm -f "$ENVFILE"
