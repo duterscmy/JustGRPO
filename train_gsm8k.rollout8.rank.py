@@ -1314,6 +1314,19 @@ def parse_args():
         ),
     )
     parser.add_argument(
+        "--reward_mode",
+        type=str,
+        default="majority",
+        choices=["majority", "ground_truth", "shuffled"],
+        help=(
+            "Only honoured by the uniform-majority entry points "
+            "(train_gsm8k.rollout8.majority_vote*.py), which read it from "
+            "the command line: majority = label-free pseudo-label reward, "
+            "ground_truth = supervised control, shuffled = majority rewards "
+            "permuted within each group (spurious-reward control)."
+        ),
+    )
+    parser.add_argument(
         "--reuse_valid_groups",
         action="store_true",
         help=(
@@ -1328,6 +1341,15 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+
+    if args.reward_mode != "majority" and (
+        sample_with_weighted_confidence.__name__
+        != "sample_with_logged_confidence_uniform_vote"
+    ):
+        raise SystemExit(
+            "--reward_mode other than 'majority' requires one of the "
+            "uniform-majority entry points (train_gsm8k.rollout8.majority_vote*.py)."
+        )
 
     config = TrainConfig(
         output_dir=args.run_dir,

@@ -66,6 +66,9 @@ def main() -> None:
     grpo.sample_with_weighted_confidence = (
         majority_vote_module.sample_with_logged_confidence_uniform_vote
     )
+    majority_vote_module.set_reward_mode(
+        argument_value("--reward_mode", "majority")
+    )
 
     print("Voting mode: uniform majority (confidence is logging-only)")
     print("Rollout mode: AR (block_size=1)")

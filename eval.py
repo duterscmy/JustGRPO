@@ -69,11 +69,15 @@ def save_log(args, metrics):
 def eval_math(model, tokenizer, device, args):
     print(args)
     if args.task == "gsm8k":
-        ds = load_dataset(os.environ.get("GSM8K_PATH", "gsm8k"), "main", split="test").with_format("torch")
+        ds = load_dataset(os.environ.get("GSM8K_PATH", "gsm8k"), "main", split=args.split).with_format("torch")
         collate_fn = collate_fn_gsm8k
     else:
-        ds = load_dataset(os.environ.get("MATH500_PATH", "ankner/math-500"), split="test").with_format("torch")
+        ds = load_dataset(os.environ.get("MATH500_PATH", "ankner/math-500"), split=args.split).with_format("torch")
         collate_fn = collate_fn_math
+
+    if args.limit > 0:
+        # First N examples of the split, in dataset order (deterministic).
+        ds = ds.select(range(min(args.limit, len(ds))))
 
     sampler = DistributedSampler(
         ds, rank=dist.get_rank(), num_replicas=dist.get_world_size(), shuffle=False,
@@ -269,6 +273,10 @@ def main():
     parser.add_argument("--block_length", type=int, default=32)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--seed", type=int, default=113)
+    parser.add_argument("--split", type=str, default="test",
+                        help="Dataset split for gsm8k / math500.")
+    parser.add_argument("--limit", type=int, default=0,
+                        help="Evaluate only the first N examples of the split (0 = all).")
     args = parser.parse_args()
 
     if args.batch_size != 1:

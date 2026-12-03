@@ -14,6 +14,8 @@
 # problems: HuggingFaceH4/MATH-500 (default here; the one this repo trains on)
 # and ankner/math-500 (the one eval.py and the dLLM RL papers use). Select the
 # other one with MATH500_PATH=ankner/math-500 EVAL_TAG=math500-ankner.
+# EVAL_EXTRA passes extra eval.py arguments, e.g. a held-out subset:
+#   EVAL_EXTRA="--split train --limit 500" EVAL_TAG=gsm8k-train500
 # Given a run directory, every ckpt-* inside it is evaluated (finished ones are skipped).
 # The test set is sharded over all allocated GPUs.
 set -eo pipefail
@@ -60,7 +62,7 @@ eval_one() {
     --steps "$length" \
     --gen_length "$length" \
     --temperature "$temperature" \
-    --block_length "$block" &> "$stem.log" || echo "FAILED: $model_path (see $stem.log)"
+    --block_length "$block" ${EVAL_EXTRA:-} &> "$stem.log" || echo "FAILED: $model_path (see $stem.log)"
   grep -a "Accuracy:" "$stem.log" | tail -1
 }
 

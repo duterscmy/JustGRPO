@@ -31,6 +31,38 @@ BASE_TRAIN_SCRIPT = Path(__file__).with_name(
     "train_gsm8k.rollout8.rank.py"
 )
 
+# How the reward of a rollout group is built (set by the entry points from
+# --reward_mode; everything else in the pipeline is identical):
+#   majority      reward 1 for rollouts whose answer equals the uniform-majority
+#                 answer (label-free; the method).
+#   ground_truth  reward 1 for rollouts whose answer equals the reference
+#                 answer (supervised control at the same budget).
+#   shuffled      the majority rewards of the group, randomly permuted over
+#                 its rollouts: same number of positives per group, but which
+#                 rollout is rewarded no longer depends on its answer
+#                 (spurious-reward control).
+REWARD_MODES = ("majority", "ground_truth", "shuffled")
+REWARD_MODE = "majority"
+
+
+def set_reward_mode(mode):
+    global REWARD_MODE
+    if mode not in REWARD_MODES:
+        raise SystemExit(f"--reward_mode must be one of {REWARD_MODES}, got {mode!r}")
+    REWARD_MODE = mode
+    print(f"Reward mode: {REWARD_MODE}")
+
+
+def argument_value(name, default=None):
+    for index, argument in enumerate(sys.argv[1:], start=1):
+        if argument == name:
+            if index + 1 >= len(sys.argv):
+                raise SystemExit(f"{name} requires a value")
+            return sys.argv[index + 1]
+        if argument.startswith(name + "="):
+            return argument[len(name) + 1:]
+    return default
+
 
 def reward_ttrl_uniform_with_confidence_log(
     batch,
@@ -141,9 +173,27 @@ def reward_ttrl_uniform_with_confidence_log(
             flush=True,
         )
 
+        reward_target = (
+            normalized_ground_truth
+            if REWARD_MODE == "ground_truth"
+            else majority_answer
+        )
         for index, normalized_answer in enumerate(normalized_answers):
-            if normalized_answer == majority_answer:
+            if normalized_answer == reward_target:
                 rewards[start_idx + index] = 1.0
+
+        if REWARD_MODE == "shuffled":
+            permutation = torch.randperm(
+                end_idx - start_idx, device=rewards.device
+            )
+            rewards[start_idx:end_idx] = rewards[start_idx:end_idx][permutation]
+
+        print(
+            f"reward| mode: {REWARD_MODE} | "
+            f"rewards: {[int(r) for r in rewards[start_idx:end_idx].tolist()]} | "
+            f"correct: {[int(a == normalized_ground_truth) for a in normalized_answers]}",
+            flush=True,
+        )
 
     return rewards
 
@@ -262,6 +312,7 @@ def main():
     grpo.sample_with_weighted_confidence = (
         sample_with_logged_confidence_uniform_vote
     )
+    set_reward_mode(argument_value("--reward_mode", "majority"))
 
     print("Voting mode: uniform majority (confidence is logging-only)")
     print("Dynamic sampling: forced off by this entry point")
