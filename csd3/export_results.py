@@ -8,11 +8,15 @@ Scans a runs directory (default: the project's runs/dttrl) and writes, into
                    tag, correct, total, accuracy)
 * train_steps.csv  one row per optimizer step of every training log (reward,
                    gradient norm, dynamic-sampling counters, ...)
-* groups.csv       per training step, statistics of the rollout groups that
-                   rank 0 logged: how many were contested, how many passed an
+* groups.csv       per training step, statistics of the sampled rollout
+                   groups: how many were contested, how many passed an
                    absolute-majority gate, and how often the pseudo-label was
                    right in each case (uses the reference answer, so this is
-                   an analysis quantity, not something the method sees)
+                   an analysis quantity, not something the method sees).
+                   Runs that wrote group_stats.rank*.jsonl are counted over
+                   all ranks; older runs only have the groups rank 0 printed,
+                   which with the rank-sharded data order can be a fixed
+                   subset of the questions (a quarter of MATH-500 on 4 GPUs).
 * summary.md       the tables above in readable form
 
 Standard library only; runs on a login node.
@@ -22,6 +26,7 @@ Usage: python3 csd3/export_results.py [runs_dir]
 
 import csv
 import glob
+import json
 import os
 import re
 import sys
@@ -71,6 +76,55 @@ def checkpoint_step(name):
     return int(match.group(1)) if match else 0
 
 
+def add_group(stats, n, votes, correct_rollouts, label_ok, reward_matches=None):
+    stats["groups"] += 1
+    stats["rollouts"] += n
+    stats["correct_rollouts"] += correct_rollouts
+    stats["label_ok"] += label_ok
+    if votes < n:
+        stats["contested"] += 1
+        stats["contested_label_ok"] += label_ok
+    if n // 2 + 1 <= votes < n:
+        stats["majority_gate"] += 1
+        stats["majority_gate_label_ok"] += label_ok
+    if reward_matches is not None:
+        stats["reward_rollouts"] += n
+        stats["reward_matches"] += reward_matches
+
+
+def read_group_files(run_dir):
+    """Per-step statistics over all ranks, or None if the run has no group files.
+
+    A step repeated after a resume starts with a new marker; only the records
+    after the last marker of each step are kept.
+    """
+    paths = sorted(glob.glob(os.path.join(run_dir, "group_stats.rank*.jsonl")))
+    if not paths:
+        return None
+    per_step = defaultdict(lambda: defaultdict(float))
+    for path in paths:
+        by_step = {}
+        with open(path, errors="replace") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if "step_start" in record:
+                    by_step[int(record["step_start"])] = []
+                elif record.get("step") is not None:
+                    by_step.setdefault(int(record["step"]), []).append(record)
+        for step, records in by_step.items():
+            for record in records:
+                rewards, correct = record.get("rewards"), record.get("correct")
+                matches = None
+                if rewards and correct and len(rewards) == len(correct):
+                    matches = sum(int(a == b) for a, b in zip(rewards, correct))
+                add_group(per_step[step], int(record["group_size"]), int(record["majority_votes"]),
+                          int(record["correct_rollouts"]), int(record["majority_is_correct"]), matches)
+    return per_step
+
+
 def collect_training(runs):
     step_rows, group_rows = [], []
     for path in sorted(glob.glob(os.path.join(runs, "*.log"))):
@@ -101,24 +155,16 @@ def collect_training(runs):
                 if not found or not size:
                     continue
                 n = int(size.group(1))
-                votes = round(float(found.group(1)) * n)
-                correct_rollouts = int(found.group(2))
-                label_ok = int(found.group(3))
-                stats = per_step[current_step]
-                stats["groups"] += 1
-                stats["rollouts"] += n
-                stats["correct_rollouts"] += correct_rollouts
-                stats["label_ok"] += label_ok
-                if votes < n:
-                    stats["contested"] += 1
-                    stats["contested_label_ok"] += label_ok
-                if n // 2 + 1 <= votes < n:
-                    stats["majority_gate"] += 1
-                    stats["majority_gate_label_ok"] += label_ok
+                add_group(per_step[current_step], n, round(float(found.group(1)) * n),
+                          int(found.group(2)), int(found.group(3)))
+        source = "rank 0"
+        all_ranks = read_group_files(os.path.join(runs, run))
+        if all_ranks:
+            per_step, source = all_ranks, "all ranks"
         for step in sorted(per_step):
             stats = per_step[step]
             group_rows.append({
-                "run": run, "step": step,
+                "run": run, "step": step, "source": source,
                 "groups_logged": int(stats["groups"]),
                 "rollout_acc": 100 * stats["correct_rollouts"] / max(stats["rollouts"], 1),
                 "label_acc_all": 100 * stats["label_ok"] / max(stats["groups"], 1),
@@ -126,6 +172,7 @@ def collect_training(runs):
                 "label_acc_contested": 100 * stats["contested_label_ok"] / max(stats["contested"], 1),
                 "majority_gate": int(stats["majority_gate"]),
                 "label_acc_majority_gate": 100 * stats["majority_gate_label_ok"] / max(stats["majority_gate"], 1),
+                "reward_acc": (100 * stats["reward_matches"] / stats["reward_rollouts"]) if stats["reward_rollouts"] else "",
             })
     return step_rows, group_rows
 
@@ -177,13 +224,16 @@ def main():
         [[r["run"], r["step"]] + [("%g" % r[k]) if k in r else "" for k in keys] for r in steps],
     ))
 
-    parts.append("\n## Pseudo-label quality during training (groups logged by rank 0; uses reference answers)\n")
+    parts.append("\n## Pseudo-label quality during training (uses reference answers; analysis only)\n")
+    parts.append("Source 'rank 0' = only the groups printed by rank 0 (can be a fixed subset of the questions); "
+                 "'all ranks' = every sampled group. Reward acc = share of rollouts whose reward equals their correctness.\n")
     parts.append(markdown_table(
-        ["run", "step", "groups", "rollout acc", "label acc (all)", "contested", "label acc (contested)",
-         "absolute-majority groups", "label acc (absolute majority)"],
-        [[g["run"], g["step"], g["groups_logged"], f"{g['rollout_acc']:.1f}", f"{g['label_acc_all']:.1f}",
+        ["run", "step", "source", "groups", "rollout acc", "label acc (all)", "contested", "label acc (contested)",
+         "absolute-majority groups", "label acc (absolute majority)", "reward acc"],
+        [[g["run"], g["step"], g["source"], g["groups_logged"], f"{g['rollout_acc']:.1f}", f"{g['label_acc_all']:.1f}",
           g["contested"], f"{g['label_acc_contested']:.1f}", g["majority_gate"],
-          f"{g['label_acc_majority_gate']:.1f}"] for g in groups],
+          f"{g['label_acc_majority_gate']:.1f}",
+          ("%.1f" % g["reward_acc"]) if g["reward_acc"] != "" else ""] for g in groups],
     ))
     with open(os.path.join(out_dir, "summary.md"), "w") as handle:
         handle.write("\n".join(parts) + "\n")

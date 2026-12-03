@@ -10,6 +10,7 @@ The base training file is loaded at runtime and is not modified.
 
 from __future__ import annotations
 
+import hashlib
 import runpy
 import sys
 from collections import defaultdict
@@ -18,6 +19,7 @@ from pathlib import Path
 import torch
 
 import grpo
+import utils.distributed as dist
 from data.math import (
     extract_answer,
     extract_answer_gsm8k,
@@ -194,6 +196,30 @@ def reward_ttrl_uniform_with_confidence_log(
             f"correct: {[int(a == normalized_ground_truth) for a in normalized_answers]}",
             flush=True,
         )
+
+        # Same information for every rank (print is rank-0 only).  The
+        # reference answer is used for analysis only, never for the
+        # label-free reward.  Logging must never interrupt training.
+        try:
+            problems = list(batch["problems"])
+            problem_text = str(problems[problem_idx]) if problem_idx < len(problems) else ""
+            dist.log_group({
+                "question_id": hashlib.md5(problem_text.encode("utf-8")).hexdigest()[:12],
+                "reward_mode": REWARD_MODE,
+                "group_size": all_answer_num,
+                "majority_votes": vote_counter[majority_answer],
+                "distinct_answers": distinct_answer_num,
+                "correct_rollouts": int(correct_answer_number),
+                "majority_is_correct": best_is_correct,
+                "rewards": [int(r) for r in rewards[start_idx:end_idx].tolist()],
+                "correct": [int(a == normalized_ground_truth) for a in normalized_answers],
+                "confidences": [round(float(c), 4) for c in confidences[start_idx:end_idx]],
+                "answers": [str(a) for a in normalized_answers],
+                "majority_answer": str(majority_answer),
+                "reference_answer": str(answer),
+            })
+        except Exception:
+            pass
 
     return rewards
 

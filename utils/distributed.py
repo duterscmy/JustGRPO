@@ -1,5 +1,8 @@
 import builtins
 import contextlib
+import json
+import os
+import time
 
 import torch
 from accelerate import Accelerator
@@ -55,6 +58,46 @@ def setup_for_distributed(is_master):
             builtin_print(*args, **kwargs)
 
     builtins.print = print
+
+
+# Per-rank record of rollout-group statistics, one JSON line per group.
+# print() is silenced on every rank but 0, so the training log only shows the
+# groups that rank 0 sampled; with the rank-sharded data order that can be a
+# fixed subset of the questions.  The trainer calls set_group_log() at the
+# start of every optimizer step and reward functions call log_group() for each
+# group they score.  Logging never interrupts training.
+_GROUP_LOG = {"path": None, "step": None}
+
+
+def set_group_log(output_dir, step):
+    """Point this rank's group log at <output_dir> and mark the start of a step.
+
+    A step that is repeated after a resume writes a second marker; readers
+    keep only the records after the last marker of each step.
+    """
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        path = os.path.join(output_dir, f"group_stats.rank{get_rank():03d}.jsonl")
+        with open(path, "a") as handle:
+            handle.write(json.dumps({"step_start": int(step), "time": time.time()}) + "\n")
+        _GROUP_LOG["path"] = path
+        _GROUP_LOG["step"] = int(step)
+    except Exception:
+        _GROUP_LOG["path"] = None
+
+
+def log_group(record):
+    """Append one rollout group's statistics to this rank's group log."""
+    path = _GROUP_LOG["path"]
+    if path is None:
+        return
+    try:
+        line = {"step": _GROUP_LOG["step"], "time": time.time()}
+        line.update(record)
+        with open(path, "a") as handle:
+            handle.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        pass
 
 
 @contextlib.contextmanager

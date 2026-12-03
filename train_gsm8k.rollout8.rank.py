@@ -692,6 +692,7 @@ def train(config: TrainConfig):
         print(f"Rollouts per generate call: {config.num_generations} x {config.sample_repeat_times} calls")
 
     for step in range(start_step, config.total_steps):
+        dist.set_group_log(config.output_dir, step + 1)
         optimizer.zero_grad(set_to_none=True)
 
         all_rewards = []
