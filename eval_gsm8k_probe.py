@@ -28,6 +28,8 @@ import numpy as np
 
 
 SCHEMA_VERSION = 1
+# Must match collate_fn_math in data/math.py (the MATH training prompt).
+MATH_INSTRUCTION = r"(Please put the final answer in \boxed{} tag, i.e. $\boxed{answer here}$)"
 DEFAULT_K_VALUES = (1, 2, 4, 8, 16, 32, 64)
 
 
@@ -870,6 +872,16 @@ def parse_args():
         ),
     )
     parser.add_argument("--output_dir", required=True)
+    parser.add_argument(
+        "--task",
+        choices=["gsm8k", "math500"],
+        default="gsm8k",
+        help=(
+            "gsm8k: fields question/answer, ground truth after '####'. "
+            "math500: fields problem/solution, boxed ground truth, and the "
+            "same \\boxed{} instruction suffix used by collate_fn_math."
+        ),
+    )
     parser.add_argument("--dataset_path", default="gsm8k")
     parser.add_argument("--dataset_config", default="main")
     parser.add_argument("--dataset_split", default="test")
@@ -937,6 +949,7 @@ def main():
     from transformers import AutoModel, AutoTokenizer
 
     from data.math import extract_answer_gsm8k
+    from utils.parser import parse_ground_truth
     from utils.grader import math_equal
     from utils.parser import extract_answer
 
@@ -1049,20 +1062,37 @@ def main():
             )
             for probe_order, dataset_index in iterator:
                 example = dataset[int(dataset_index)]
+                if args.task == "math500":
+                    question_text = example["problem"] + MATH_INSTRUCTION
+                    ground_truth_cot = example["solution"]
+                    ground_truth_fn = lambda cot: parse_ground_truth(cot)[1]
+                    equal_fn = lambda a, b: math_equal(a, b, timeout=True)
+                else:
+                    question_text = example["question"]
+                    ground_truth_cot = example["answer"]
+                    ground_truth_fn = extract_answer_gsm8k
+                    equal_fn = math_equal
                 row = evaluate_one_question(
                     model=model,
                     tokenizer=tokenizer,
-                    question=example["question"],
-                    ground_truth_cot=example["answer"],
+                    question=question_text,
+                    ground_truth_cot=ground_truth_cot,
                     dataset_index=int(dataset_index),
                     probe_order=int(probe_order),
                     args=args,
                     device=device,
                     eos_token_id=eos_token_id,
                     extract_answer_fn=extract_answer,
-                    extract_ground_truth_fn=extract_answer_gsm8k,
-                    math_equal_fn=math_equal,
+                    extract_ground_truth_fn=ground_truth_fn,
+                    math_equal_fn=equal_fn,
                 )
+                # Keep dataset metadata (e.g. MATH level/subject) for
+                # stratified analysis.
+                row["meta"] = {
+                    key: (value.item() if hasattr(value, "item") else value)
+                    for key, value in example.items()
+                    if key in ("level", "subject", "unique_id")
+                }
                 rank_file.write(
                     json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
                 )

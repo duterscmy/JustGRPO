@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import json
 import argparse
 import numpy as np
@@ -187,6 +188,10 @@ class TrainConfig:
     output_dir: str = "./checkpoints"
     log_every: int = 1
     save_every: int = 5
+    # 0 keeps the original behaviour (training state only at the final step).
+    # N > 0 additionally writes a rolling resumable state every N steps and
+    # deletes the older ones, so a wall-clock timeout loses at most N steps.
+    state_every: int = 0
     resume_ckpt: Optional[str] = None
 
 
@@ -991,25 +996,44 @@ def train(config: TrainConfig):
 
                 print(msg)
 
-        if (step + 1) % config.save_every == 0:
-            state_dict = accelerator.get_state_dict(model)
+        save_ckpt_now = (step + 1) % config.save_every == 0
+        save_state_now = (
+            (save_ckpt_now and step + 1 == config.total_steps)
+            or (config.state_every > 0 and (step + 1) % config.state_every == 0)
+        )
 
-            if step + 1 == config.total_steps:
-                training_state_path = os.path.join(
-                    config.output_dir,
-                    f"training-state-{step + 1:06d}",
+        if save_state_now:
+            training_state_path = os.path.join(
+                config.output_dir,
+                f"training-state-{step + 1:06d}",
+            )
+            accelerator.save_state(training_state_path)
+            accelerator.wait_for_everyone()
+
+            if rank == 0:
+                save_training_progress(
+                    training_state_path,
+                    completed_steps=step + 1,
+                    data_batches_seen=data_batches_seen,
                 )
-                accelerator.save_state(training_state_path)
-                accelerator.wait_for_everyone()
 
-                if rank == 0:
-                    save_training_progress(
-                        training_state_path,
-                        completed_steps=step + 1,
-                        data_batches_seen=data_batches_seen,
-                    )
+                # Rolling mode: the new state is complete (progress file
+                # written last), so older states are no longer needed.
+                if config.state_every > 0:
+                    for name in sorted(os.listdir(config.output_dir)):
+                        old_path = os.path.join(config.output_dir, name)
+                        if (
+                            name.startswith("training-state-")
+                            and old_path != training_state_path
+                            and os.path.isdir(old_path)
+                        ):
+                            shutil.rmtree(old_path, ignore_errors=True)
+                            print(f"Removed old training state {old_path}")
 
-                accelerator.wait_for_everyone()
+            accelerator.wait_for_everyone()
+
+        if save_ckpt_now:
+            state_dict = accelerator.get_state_dict(model)
 
             if rank == 0:
                 save_path = os.path.join(config.output_dir, f"ckpt-{step + 1:06d}")
@@ -1038,6 +1062,15 @@ def parse_args():
     parser.add_argument("--lr", type=float, default=5e-6, help="Learning rate")
     parser.add_argument("--total_steps", type=int, default=50, help="Total training steps")
     parser.add_argument("--save_every", type=int, default=5, help="Save checkpoint every N steps")
+    parser.add_argument(
+        "--state_every",
+        type=int,
+        default=0,
+        help=(
+            "Write a rolling resumable training state every N steps (older "
+            "states are deleted). 0 = only at the final step."
+        ),
+    )
 
     parser.add_argument(
         "--model_path",
@@ -1151,6 +1184,7 @@ if __name__ == "__main__":
         learning_rate=args.lr,
         total_steps=args.total_steps,
         save_every=args.save_every,
+        state_every=args.state_every,
         model_path=args.model_path,
         policy_shift_stride=args.policy_shift_stride,
         log_policy_shift=not args.no_policy_shift_log,

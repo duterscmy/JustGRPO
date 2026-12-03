@@ -1,0 +1,62 @@
+#!/bin/bash
+#SBATCH -J dttrl-watch-eval
+#SBATCH -A airr-p130-cpu
+#SBATCH -p desktop9
+#SBATCH -c 1
+#SBATCH -t 36:00:00
+#SBATCH -o /rds/project/rds-ANp1r5rmWwQ/rc-cao1/logs/%x-%j.out
+#
+# Evaluate checkpoints while training is still running.
+#
+# Usage: sbatch csd3/sbatch_watch_eval.sh <run_dir> <train_job_id> [gen_length=256] [block=32] [temperature=0.0]
+#
+# This CPU-only job holds no GPU.  It polls the training log and submits one
+# GPU evaluation job (csd3/sbatch_eval_gsm8k.sh) for every checkpoint the
+# trainer reports as fully written ("Saved checkpoint to ...").  It exits once
+# the training job has left the queue and every checkpoint has been submitted.
+# Re-running it is safe: finished evaluations are skipped by the eval script.
+set -uo pipefail
+
+P=/rds/project/rds-ANp1r5rmWwQ/rc-cao1
+REPO=${REPO:-$P/dTTRL}
+cd "$REPO"
+
+run_dir=$(realpath "${1:?run directory}")
+train_job=${2:?training job id}
+length=${3:-256}
+block=${4:-32}
+temperature=${5:-0.0}
+EVAL_GPUS=${EVAL_GPUS:-4}
+POLL=${POLL:-120}
+train_log="$run_dir.log"
+name=$(basename "$run_dir")
+
+declare -A submitted
+
+submit_new() {
+  local ckpt
+  # Only checkpoints announced in the log are complete on disk.
+  while read -r ckpt; do
+    [[ -n "$ckpt" && -d "$ckpt" && -z "${submitted[$ckpt]:-}" ]] || continue
+    local step=${ckpt##*ckpt-}
+    local jid
+    if jid=$(sbatch --parsable --gres=gpu:"$EVAL_GPUS" -c $((8 * EVAL_GPUS)) \
+               -J "dttrl-ev-${step}" csd3/sbatch_eval_gsm8k.sh "$ckpt" "$length" "$block" "$temperature"); then
+      submitted[$ckpt]=$jid
+      echo "$(date '+%F %T') submitted eval job $jid for $name/ckpt-$step"
+    else
+      echo "$(date '+%F %T') sbatch failed for $ckpt; will retry"
+    fi
+  done < <(grep -a "^Saved checkpoint to " "$train_log" 2>/dev/null | sed 's/^Saved checkpoint to //' | sort -u)
+}
+
+while true; do
+  submit_new
+  if [[ -z "$(squeue -h -j "$train_job" 2>/dev/null)" ]]; then
+    sleep 30
+    submit_new   # pick up a checkpoint written just before the job ended
+    echo "$(date '+%F %T') training job $train_job is no longer queued; ${#submitted[@]} evaluations submitted. Done."
+    break
+  fi
+  sleep "$POLL"
+done

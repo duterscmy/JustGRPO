@@ -20,7 +20,9 @@ from data.math import extract_answer_gsm8k, collate_fn_gsm8k, collate_fn_math
 # ---- Initialization ----
 
 def init_dist():
-    dist.init_process_group(backend="nccl", timeout=timedelta(hours=1))
+    # ROCm (AMD) builds of PyTorch ship without NCCL; fall back to gloo there.
+    backend = "nccl" if dist.is_nccl_available() else "gloo"
+    dist.init_process_group(backend=backend, timeout=timedelta(hours=1))
     local_rank = int(os.environ.get("LOCAL_RANK", dist.get_rank() % torch.cuda.device_count()))
     torch.cuda.set_device(local_rank)
     return torch.device(f"cuda:{local_rank}")
@@ -48,7 +50,7 @@ def save_log(args, metrics):
 def eval_math(model, tokenizer, device, args):
     print(args)
     if args.task == "gsm8k":
-        ds = load_dataset("gsm8k", "main", split="test").with_format("torch")
+        ds = load_dataset(os.environ.get("GSM8K_PATH", "gsm8k"), "main", split="test").with_format("torch")
         collate_fn = collate_fn_gsm8k
     else:
         ds = load_dataset("ankner/math-500", split="test").with_format("torch")
@@ -248,7 +250,8 @@ def main():
     torch.manual_seed(args.seed)
     device = init_dist()
 
-    tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(
+        os.environ.get('LLADA_TOKENIZER_PATH', 'GSAI-ML/LLaDA-8B-Instruct'), trust_remote_code=True)
 
     model = AutoModel.from_pretrained(
         args.ckpt_path, trust_remote_code=True, torch_dtype=torch.bfloat16,

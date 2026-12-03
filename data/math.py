@@ -4,6 +4,8 @@ GSM8K Dataset Loader for LLaDOU Training.
 Provides dataloader and reward function for GSM8K math problems.
 """
 
+import os
+
 import torch
 from datasets import load_dataset
 from torch.utils.data import DataLoader
@@ -475,7 +477,9 @@ def load_gsm8k_dataset_and_reward(
     Returns:
         Tuple of (dataloader, reward_function)
     """
-    ds = load_dataset(local_path, "main", split=split)
+    # GSM8K_PATH lets a cluster point at a local/cached copy (e.g. "openai/gsm8k"
+    # with HF_HUB_OFFLINE=1) without touching the call sites.
+    ds = load_dataset(os.environ.get("GSM8K_PATH", local_path), "main", split=split)
     ds = ds.with_format('torch')
     ds = ds.shuffle(seed=seed)
     
