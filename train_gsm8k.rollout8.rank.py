@@ -146,6 +146,11 @@ class TrainConfig:
     # --- Model ---
     model_path: str = "/lus/lfs1aip2/projects/public/u6os/mingyu/models/LLaDA-8B-Instruct"
 
+    # --- Data ---
+    dataset: str = "gsm8k"  # "gsm8k" or "math500"
+    split: str = "test"
+    max_level: int = 5  # MATH-500 only: keep problems with level <= max_level
+
     # --- Training ---
     batch_size_per_device: int = 1
     grad_accumulation: int = 8
@@ -180,6 +185,16 @@ class TrainConfig:
     dynamic_sampling: bool = False
     dynamic_target_valid_groups: Optional[int] = None
     dynamic_max_attempts_per_group: int = 32
+    # Keep valid groups a rank sampled while waiting for the other ranks and
+    # use them for the later update slots of the same optimizer step (same
+    # policy, so still on-policy) instead of discarding them.
+    reuse_valid_groups: bool = False
+
+    # --- Agreement gate (label-free) ---
+    # A group only produces a gradient if at least this many of its rollouts
+    # agree with the pseudo-label. 0 disables the gate; group_size // 2 + 1
+    # requires an absolute majority.
+    min_majority_votes: int = 0
 
     # --- Token ---
     mask_id: int = 126336
@@ -536,16 +551,29 @@ def train(config: TrainConfig):
     tokenizer.pad_token_id = config.mask_id
 
     if rank == 0:
-        print("Loading GSM8K dataset...")
+        print(f"Loading dataset: {config.dataset} (split={config.split})...")
 
-    from data.math import load_gsm8k_dataset_and_reward
+    if config.dataset == "gsm8k":
+        from data.math import load_gsm8k_dataset_and_reward
 
-    dataloader, reward_fn = load_gsm8k_dataset_and_reward(
-        local_path="gsm8k",
-        split="test",
-        batch_size=config.batch_size_per_device,
-        num_workers=4,
-    )
+        dataloader, reward_fn = load_gsm8k_dataset_and_reward(
+            local_path="gsm8k",
+            split=config.split,
+            batch_size=config.batch_size_per_device,
+            num_workers=4,
+        )
+    elif config.dataset == "math500":
+        from data.math import load_math500_dataset_and_reward
+
+        dataloader, reward_fn = load_math500_dataset_and_reward(
+            local_path=os.environ.get("MATH500_PATH", "HuggingFaceH4/MATH-500"),
+            split=config.split,
+            batch_size=config.batch_size_per_device,
+            num_workers=4,
+            max_level=config.max_level,
+        )
+    else:
+        raise ValueError(f"Unknown dataset: {config.dataset}")
 
     optimizer = torch.optim.AdamW(
         params=[p for p in model.parameters() if p.requires_grad],
@@ -632,6 +660,15 @@ def train(config: TrainConfig):
     if config.dynamic_max_attempts_per_group <= 0:
         raise ValueError("dynamic_max_attempts_per_group must be greater than zero.")
 
+    if config.reuse_valid_groups and not config.dynamic_sampling:
+        raise ValueError("--reuse_valid_groups requires --dynamic_sampling.")
+
+    if not 0 <= config.min_majority_votes <= group_size:
+        raise ValueError(
+            f"min_majority_votes must be in [0, {group_size}], "
+            f"got {config.min_majority_votes}."
+        )
+
     if rank == 0:
         print(f"Starting training for {config.total_steps} steps...")
         print(f"Group size: {group_size}")
@@ -650,6 +687,9 @@ def train(config: TrainConfig):
         print(f"Group stats logging: {config.log_group_stats}")
         print(f"Dynamic sampling: {config.dynamic_sampling}")
         print(f"Dynamic max attempts per group: {config.dynamic_max_attempts_per_group}")
+        print(f"Reuse valid groups within a step: {config.reuse_valid_groups}")
+        print(f"Min majority votes (agreement gate): {config.min_majority_votes} of {group_size}")
+        print(f"Rollouts per generate call: {config.num_generations} x {config.sample_repeat_times} calls")
 
     for step in range(start_step, config.total_steps):
         optimizer.zero_grad(set_to_none=True)
@@ -667,6 +707,10 @@ def train(config: TrainConfig):
         accepted_groups_local = 0
         rejected_groups_local = 0
         extra_groups_local = 0
+        gate_rejected_groups_local = 0
+        reused_groups_local = 0
+        # Valid groups sampled in this step that no update slot has used yet.
+        pending_valid_groups = []
 
         for accum_idx in range(update_group_count):
             selected_inputs_chunks = None
@@ -675,12 +719,33 @@ def train(config: TrainConfig):
                 config.dynamic_max_attempts_per_group
                 if config.dynamic_sampling else 1
             )
+            all_ranks_ready = False
+
+            if config.reuse_valid_groups:
+                if pending_valid_groups:
+                    selected_inputs_chunks, selected_valid_samples = (
+                        pending_valid_groups.pop(0)
+                    )
+                    extra_groups_local -= 1
+                    accepted_groups_local += 1
+                    reused_groups_local += 1
+
+                # No rank needs to sample for this slot if every rank already
+                # holds a valid group for it.
+                all_ranks_ready = distributed_min_int(
+                    int(selected_inputs_chunks is not None),
+                    accelerator=accelerator,
+                    device=device,
+                ) == 1
 
             # In dynamic mode every rank samples synchronously until every
             # rank has one valid group for this accumulation slot. Ranks that
             # find a valid group early keep it but continue participating in
             # rollout forwards so FSDP collective calls remain aligned.
             for attempt_idx in range(max_attempts):
+                if all_ranks_ready:
+                    break
+
                 if rank == 0:
                     print(
                         f"[Step {step + 1}/{config.total_steps}] "
@@ -733,6 +798,24 @@ def train(config: TrainConfig):
                     if rank == 0:
                         print(f"advantages size: {advantages.size()}")
 
+                    if config.min_majority_votes > 0:
+                        # reward == 1 marks the rollouts that agree with the
+                        # pseudo-label, so the per-prompt reward sum is the
+                        # number of votes behind it (same layout as
+                        # compute_group_advantages: [group_size, prompts]).
+                        majority_votes = rewards.view(group_size, -1).sum(dim=0)
+                        gate_keep = (
+                            majority_votes >= config.min_majority_votes - 1e-6
+                        )
+                        had_signal = bool((advantages.abs() > 1e-8).any().item())
+                        advantages = advantages * gate_keep.repeat(group_size).to(
+                            advantages.dtype
+                        )
+                        if had_signal and not bool(
+                            (advantages.abs() > 1e-8).any().item()
+                        ):
+                            gate_rejected_groups_local += 1
+
                     valid_samples = (advantages.abs() > 1e-8).sum()
                     is_valid_group = bool(valid_samples.item() > 0)
 
@@ -762,9 +845,15 @@ def train(config: TrainConfig):
                 else:
                     if is_valid_group:
                         extra_groups_local += 1
+                        if config.reuse_valid_groups:
+                            pending_valid_groups.append(
+                                (candidate_inputs_chunks, valid_samples)
+                            )
+                        else:
+                            release_inputs_chunks(candidate_inputs_chunks)
                     else:
                         rejected_groups_local += 1
-                    release_inputs_chunks(candidate_inputs_chunks)
+                        release_inputs_chunks(candidate_inputs_chunks)
                     del candidate_inputs_chunks
 
                 local_ready = selected_inputs_chunks is not None
@@ -843,6 +932,12 @@ def train(config: TrainConfig):
             release_inputs_chunks(selected_inputs_chunks)
             del selected_inputs_chunks
             torch.cuda.empty_cache()
+
+        # Unused valid groups are dropped at the step boundary: after the
+        # optimizer step they would no longer be on-policy.
+        for leftover_inputs_chunks, _ in pending_valid_groups:
+            release_inputs_chunks(leftover_inputs_chunks)
+        pending_valid_groups.clear()
 
         local_nonfinite_grad_count = 0
         for param in model.parameters():
@@ -930,6 +1025,12 @@ def train(config: TrainConfig):
             extra_groups = distributed_sum_int(
                 extra_groups_local, accelerator, device
             )
+            gate_rejected_groups = distributed_sum_int(
+                gate_rejected_groups_local, accelerator, device
+            )
+            reused_groups = distributed_sum_int(
+                reused_groups_local, accelerator, device
+            )
 
             group_stats_agg = (
                 aggregate_micro_stats(micro_group_stats, group_size)
@@ -960,6 +1061,10 @@ def train(config: TrainConfig):
                         f", used_accept_rate={used_acceptance_rate:.3f}"
                         f", valid_candidate_rate={valid_candidate_rate:.3f}"
                     )
+                    if config.reuse_valid_groups:
+                        msg += f", reused_groups={reused_groups}"
+                    if config.min_majority_votes > 0:
+                        msg += f", gate_rejected_groups={gate_rejected_groups}"
 
                 if policy_shift_stats is not None:
                     msg += (
@@ -1169,6 +1274,55 @@ def parse_args():
         help="Random seed.",
     )
 
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default="gsm8k",
+        choices=["gsm8k", "math500"],
+        help="Unlabeled questions to train on.",
+    )
+    parser.add_argument("--split", type=str, default="test", help="Dataset split.")
+    parser.add_argument(
+        "--max_level",
+        type=int,
+        default=5,
+        help="MATH-500 only: keep problems with level <= this value.",
+    )
+    parser.add_argument(
+        "--num_generations",
+        type=int,
+        default=4,
+        help="Rollouts per generate call.",
+    )
+    parser.add_argument(
+        "--sample_repeat_times",
+        type=int,
+        default=2,
+        help=(
+            "Generate calls per prompt. The group size is "
+            "num_generations * sample_repeat_times; 8 x 1 draws the same "
+            "group as 4 x 2 with half the forward passes."
+        ),
+    )
+    parser.add_argument(
+        "--min_majority_votes",
+        type=int,
+        default=0,
+        help=(
+            "Agreement gate: only groups whose pseudo-label is backed by at "
+            "least this many rollouts produce a gradient (0 = off)."
+        ),
+    )
+    parser.add_argument(
+        "--reuse_valid_groups",
+        action="store_true",
+        help=(
+            "Dynamic sampling only: keep surplus valid groups for the later "
+            "update slots of the same optimizer step instead of discarding "
+            "them."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -1198,6 +1352,13 @@ if __name__ == "__main__":
         max_grad_norm=args.max_grad_norm,
         kl_beta=args.kl_beta,
         seed=args.seed,
+        dataset=args.dataset,
+        split=args.split,
+        max_level=args.max_level,
+        num_generations=args.num_generations,
+        sample_repeat_times=args.sample_repeat_times,
+        min_majority_votes=args.min_majority_votes,
+        reuse_valid_groups=args.reuse_valid_groups,
     )
 
     train(config)

@@ -15,6 +15,7 @@
 #   sbatch csd3/sbatch_train_gsm8k.sh                              # uniform-majority dTTRL
 #   ENTRY=train_gsm8k.justgrpo.py sbatch csd3/sbatch_train_gsm8k.sh   # supervised JustGRPO baseline
 #   ENTRY=train_gsm8k.rollout8.rank.py BLOCK=32 TEMP=1.0 EXTRA_ARGS="--dynamic_sampling" sbatch ...
+#   RUN_NAME=math500_... EXTRA_ARGS="--dataset math500 --dynamic_sampling ..." sbatch -J dttrl-math ...   # MATH-500
 #
 # Resume: resubmit the same command (auto-resume from RUN_DIR), or set
 # RESUME=<run_dir>/training-state-000040 TOTAL_STEPS=80 explicitly.

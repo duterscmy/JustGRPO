@@ -50,8 +50,12 @@ def reward_ttrl_uniform_with_confidence_log(
     ground_truth_cot = list(batch["answers"])[0]
     if "####" in ground_truth_cot:
         answer = extract_answer_gsm8k(ground_truth_cot)
+        use_timeout = False
     else:
         answer = parse_ground_truth(ground_truth_cot)[1]
+        # LaTeX answers (MATH) go through sympy, which can stall on unusual
+        # expressions; bound each comparison like eval.py does.
+        use_timeout = True
 
     print("======correct answer: {}======".format(answer))
 
@@ -82,7 +86,7 @@ def reward_ttrl_uniform_with_confidence_log(
         answer_to_canonical = {}
         for extracted in unique_answers:
             for representative in canonical_representatives:
-                if math_equal(extracted, representative):
+                if math_equal(extracted, representative, timeout=use_timeout):
                     answer_to_canonical[extracted] = representative
                     break
             else:
@@ -96,7 +100,7 @@ def reward_ttrl_uniform_with_confidence_log(
 
         normalized_ground_truth = answer
         for representative in canonical_representatives:
-            if math_equal(answer, representative):
+            if math_equal(answer, representative, timeout=use_timeout):
                 normalized_ground_truth = representative
                 break
 

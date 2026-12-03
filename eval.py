@@ -28,11 +28,30 @@ def init_dist():
     return torch.device(f"cuda:{local_rank}")
 
 
-def save_log(args, metrics):
-    out_dir = os.path.join(
+def log_dir(args):
+    return os.path.join(
         args.output,
         f"{args.task}-len{args.gen_length}-blk{args.block_length}-step{args.steps}",
     )
+
+
+def save_per_question(args, records):
+    """Write this rank's per-question results (for paired tests and subset
+    accuracies). Purely additional output: a failure here must not affect
+    the reported accuracy."""
+    try:
+        out_dir = log_dir(args)
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, f"per_question.rank{dist.get_rank():03d}.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            for record in records:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception as error:  # pragma: no cover - diagnostics only
+        print(f"WARNING: could not write per-question results: {error}")
+
+
+def save_log(args, metrics):
+    out_dir = log_dir(args)
     os.makedirs(out_dir, exist_ok=True)
     log = {
         "task": args.task, "ckpt_path": args.ckpt_path,
@@ -53,7 +72,7 @@ def eval_math(model, tokenizer, device, args):
         ds = load_dataset(os.environ.get("GSM8K_PATH", "gsm8k"), "main", split="test").with_format("torch")
         collate_fn = collate_fn_gsm8k
     else:
-        ds = load_dataset("ankner/math-500", split="test").with_format("torch")
+        ds = load_dataset(os.environ.get("MATH500_PATH", "ankner/math-500"), split="test").with_format("torch")
         collate_fn = collate_fn_math
 
     sampler = DistributedSampler(
@@ -65,6 +84,7 @@ def eval_math(model, tokenizer, device, args):
     )
 
     counts = torch.tensor([0, 0], device=device)
+    records = []
     pbar = tqdm(dl, disable=dist.get_rank() != 0)
 
     for batch in pbar:
@@ -83,21 +103,28 @@ def eval_math(model, tokenizer, device, args):
         )
         responses = tokenizer.batch_decode(gen_ids, skip_special_tokens=True)
 
-        for ans, res in zip(batch["answers"], responses):
+        for problem, ans, res in zip(batch["problems"], batch["answers"], responses):
             counts[1] += 1
+            prediction = extract_answer(res)
             if args.task == "gsm8k":
-                correct = math_equal(extract_answer_gsm8k(ans), extract_answer(res))
+                correct = math_equal(extract_answer_gsm8k(ans), prediction)
             else:
                 correct = math_equal(
-                    extract_answer(ans), extract_answer(res), timeout=True,
+                    extract_answer(ans), prediction, timeout=True,
                 )
             if correct:
                 counts[0] += 1
+            records.append({
+                "problem": problem,
+                "prediction": str(prediction),
+                "correct": bool(correct),
+            })
 
         if dist.get_rank() == 0:
             acc = counts[0] / max(counts[1], 1)
             pbar.set_description(f"acc: {acc.item() * 100:.2f}%")
 
+    save_per_question(args, records)
     dist.all_reduce(counts, op=dist.ReduceOp.SUM)
     if dist.get_rank() == 0:
         acc = (counts[0] / counts[1]).item()

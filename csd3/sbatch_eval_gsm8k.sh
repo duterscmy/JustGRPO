@@ -9,9 +9,13 @@
 #SBATCH -t 06:00:00
 #SBATCH -o /rds/project/rds-ANp1r5rmWwQ/rc-cao1/logs/%x-%j.out
 #
-# Usage: sbatch [--gres=gpu:N] csd3/sbatch_eval_gsm8k.sh <ckpt_dir | run_dir> [gen_length=256] [block=32] [temperature=0.0]
+# Usage: [TASK=gsm8k|math500] sbatch [--gres=gpu:N] csd3/sbatch_eval_gsm8k.sh <ckpt_dir | run_dir> [gen_length=256] [block=32] [temperature=0.0]
+# MATH-500 exists in two different 500-problem versions that share only 53
+# problems: HuggingFaceH4/MATH-500 (default here; the one this repo trains on)
+# and ankner/math-500 (the one eval.py and the dLLM RL papers use). Select the
+# other one with MATH500_PATH=ankner/math-500 EVAL_TAG=math500-ankner.
 # Given a run directory, every ckpt-* inside it is evaluated (finished ones are skipped).
-# The GSM8K test set is sharded over all allocated GPUs.
+# The test set is sharded over all allocated GPUs.
 set -eo pipefail
 
 P=/rds/project/rds-ANp1r5rmWwQ/rc-cao1
@@ -22,6 +26,10 @@ target=$(realpath "${1:?checkpoint directory, or a run directory containing ckpt
 length=${2:-256}
 block=${3:-32}
 temperature=${4:-0.0}
+TASK=${TASK:-gsm8k}
+# eval.py reads MATH-500 from MATH500_PATH; APPTAINERENV_* reaches the
+# container even with --cleanenv (the cached copy here is HuggingFaceH4's).
+export APPTAINERENV_MATH500_PATH=${MATH500_PATH:-HuggingFaceH4/MATH-500}
 export MODEL_PATH=${MODEL_PATH:-$P/models/LLaDA-8B-Instruct}
 NPROC=${NPROC:-${SLURM_GPUS_ON_NODE:-1}}
 
@@ -38,7 +46,7 @@ eval_one() {
   base_name=$(basename "$model_path")
   target_dir="$P/runs/dttrl/eval_results/$parent_dir"
   mkdir -p "$target_dir"
-  stem="$target_dir/$base_name.gsm8k.$length.$block.t$temperature"
+  stem="$target_dir/$base_name.${EVAL_TAG:-$TASK}.$length.$block.t$temperature"
   if compgen -G "$stem/*/evaluation_log.json" > /dev/null; then
     echo "Already evaluated: $stem"
     return 0
@@ -46,6 +54,7 @@ eval_one() {
   echo "Logging to: $stem.log"
 
   csd3/run_in_container.sh torchrun --standalone --nproc-per-node="$NPROC" eval.py \
+    --task "$TASK" \
     --ckpt_path "$model_path" \
     --output "$stem" \
     --steps "$length" \

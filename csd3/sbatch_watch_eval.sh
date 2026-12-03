@@ -8,7 +8,7 @@
 #
 # Evaluate checkpoints while training is still running.
 #
-# Usage: sbatch csd3/sbatch_watch_eval.sh <run_dir> <train_job_id> [gen_length=256] [block=32] [temperature=0.0]
+# Usage: [TASK=gsm8k|math500] [EVAL_GPUS=4] sbatch csd3/sbatch_watch_eval.sh <run_dir> <train_job_id> [gen_length=256] [block=32] [temperature=0.0]
 #
 # This CPU-only job holds no GPU.  It polls the training log and submits one
 # GPU evaluation job (csd3/sbatch_eval_gsm8k.sh) for every checkpoint the
@@ -41,7 +41,7 @@ submit_new() {
     local step=${ckpt##*ckpt-}
     local jid
     if jid=$(sbatch --parsable --gres=gpu:"$EVAL_GPUS" -c $((8 * EVAL_GPUS)) \
-               -J "dttrl-ev-${step}" csd3/sbatch_eval_gsm8k.sh "$ckpt" "$length" "$block" "$temperature"); then
+               -J "dttrl-ev-${EVAL_TAG:-${TASK:-gsm8k}}-${step}" csd3/sbatch_eval_gsm8k.sh "$ckpt" "$length" "$block" "$temperature"); then
       submitted[$ckpt]=$jid
       echo "$(date '+%F %T') submitted eval job $jid for $name/ckpt-$step"
     else
