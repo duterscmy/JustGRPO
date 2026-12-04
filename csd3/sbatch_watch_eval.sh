@@ -39,6 +39,14 @@ submit_new() {
   while read -r ckpt; do
     [[ -n "$ckpt" && -d "$ckpt" && -z "${submitted[$ckpt]:-}" ]] || continue
     local step=${ckpt##*ckpt-}
+    # A watcher started for a resumed training sees the earlier checkpoints
+    # in the log again; do not queue a GPU job for ones already evaluated.
+    local stem="$P/runs/dttrl/eval_results/$name/$(basename "$ckpt").${EVAL_TAG:-${TASK:-gsm8k}}.$length.$block.t$temperature"
+    if compgen -G "$stem/*/evaluation_log.json" > /dev/null; then
+      submitted[$ckpt]=done
+      echo "$(date '+%F %T') already evaluated: $name/ckpt-$step"
+      continue
+    fi
     local jid
     if jid=$(sbatch --parsable --gres=gpu:"$EVAL_GPUS" -c $((8 * EVAL_GPUS)) \
                -J "dttrl-ev-${EVAL_TAG:-${TASK:-gsm8k}}-${step}" csd3/sbatch_eval_gsm8k.sh "$ckpt" "$length" "$block" "$temperature"); then
