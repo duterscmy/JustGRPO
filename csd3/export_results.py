@@ -148,12 +148,23 @@ def collect_training(runs):
         run = os.path.basename(path)[: -len(".log")]
         current_step = None
         per_step = defaultdict(lambda: defaultdict(float))
+        # A resumed job appends to the same log and repeats the steps after
+        # the last saved state.  The repeated pass replaces the earlier one,
+        # whose updates were lost with the job.
+        run_step_rows = {}
+        steps_since_launch = set()
         with open(path, errors="replace") as handle:
             for line in handle:
+                if line.startswith("==== ") and " job=" in line:
+                    steps_since_launch = set()
+                    continue
                 if line.startswith("[Step "):
                     tag = STEP_TAG_RE.match(line)
                     if tag:
                         current_step = int(tag.group(1))
+                        if current_step not in steps_since_launch:
+                            steps_since_launch.add(current_step)
+                            per_step.pop(current_step, None)
                         continue
                     done = STEP_RE.match(line)
                     if done:
@@ -163,7 +174,7 @@ def collect_training(runs):
                                 row[key] = float(value)
                             except ValueError:
                                 pass
-                        step_rows.append(row)
+                        run_step_rows[row["step"]] = row
                     continue
                 if current_step is None or not line.startswith("diversity|"):
                     continue
@@ -174,12 +185,15 @@ def collect_training(runs):
                 n = int(size.group(1))
                 add_group(per_step[current_step], n, round(float(found.group(1)) * n),
                           int(found.group(2)), int(found.group(3)))
-        source = "rank 0"
-        all_ranks = read_group_files(os.path.join(runs, run))
-        if all_ranks:
-            per_step, source = all_ranks, "all ranks"
-        for step in sorted(per_step):
-            stats = per_step[step]
+        step_rows.extend(run_step_rows[step] for step in sorted(run_step_rows))
+        # Steps with group files are counted over all ranks; earlier steps of
+        # the same run (before the files existed) only have rank 0's log.
+        all_ranks = read_group_files(os.path.join(runs, run)) or {}
+        for step in sorted(set(per_step) | set(all_ranks)):
+            if step in all_ranks:
+                stats, source = all_ranks[step], "all ranks"
+            else:
+                stats, source = per_step[step], "rank 0"
             group_rows.append({
                 "run": run, "step": step, "source": source,
                 "groups_logged": int(stats["groups"]),
