@@ -59,6 +59,20 @@ eval_one() {
     echo "Already evaluated: $stem"
     return 0
   fi
+  # Two watchers can hand the same checkpoint to two jobs (one watcher ends as
+  # the next one starts).  The first job to create the lock directory
+  # evaluates; a later one leaves at once while the owner is still queued.
+  local lock="$stem.lock" owner
+  if ! mkdir "$lock" 2>/dev/null; then
+    sleep 5
+    owner=$(cat "$lock/job" 2>/dev/null || true)
+    if [[ -n "$owner" && "$owner" != "${SLURM_JOB_ID:-}" && -n "$(squeue -h -j "$owner" 2>/dev/null)" ]]; then
+      echo "Job $owner is already evaluating $stem; nothing to do."
+      return 0
+    fi
+    mkdir -p "$lock"
+  fi
+  echo "${SLURM_JOB_ID:-$$}" > "$lock/job"
   echo "Logging to: $stem.log"
 
   # Read the weights sequentially first.  The loader memory-maps the files, and
@@ -77,6 +91,7 @@ eval_one() {
     --gen_length "$length" \
     --temperature "$temperature" \
     --block_length "$block" ${EVAL_EXTRA:-} &> "$stem.log" || echo "FAILED: $model_path (see $stem.log)"
+  rm -rf "$lock"
   grep -a "Accuracy:" "$stem.log" | tail -1
 }
 
