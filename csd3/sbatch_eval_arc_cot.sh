@@ -53,6 +53,16 @@ echo "Logging to: $stem.log"
 echo "$(date -u +%T) reading the checkpoint into the page cache"
 cat "$ckpt"/*.safetensors > /dev/null 2>&1 || true
 echo "$(date -u +%T) done"
+# The node can drop those pages again before the loader gets to them (seen as
+# a stall at "Loading checkpoint shards"), so keep re-reading in the
+# background until generation has started.
+(
+  for _ in $(seq 1 15); do
+    sleep 120
+    grep -aq "Generating" "$stem.log" 2>/dev/null && break
+    cat "$ckpt"/*.safetensors > /dev/null 2>&1
+  done
+) &
 
 # lm-eval 0.4.8 is not in the container; it lives in its own directory, which
 # holds only the packages the container lacks (installed without dependency
