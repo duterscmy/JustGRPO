@@ -12,7 +12,13 @@
 >         dist.barrier(device_ids=[torch.cuda.current_device()])
 >     else:
 >         dist.barrier()
-268c274,276
+241c247,249
+<             is_mbpp=(args.task == "mbpp"), n_workers=8, timeout=3.0, k=(1,),
+---
+>             # Environment patch: one scoring worker.  The container's filelock (3.30.3)
+>             # raises on concurrent os.fork from threads; upstream uses n_workers=8.
+>             is_mbpp=(args.task == "mbpp"), n_workers=1, timeout=3.0, k=(1,),
+268c276,278
 <     tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
 ---
 >     # Environment patch (offline cluster): tokenizer from a local copy of the same model.
