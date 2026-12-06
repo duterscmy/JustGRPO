@@ -44,6 +44,23 @@ GROUP_RE = re.compile(
 ALL_NUM_RE = re.compile(r"all_answer_num: (\d+)")
 
 
+def code_task_result(stem):
+    """(passed, problems) of a code-task evaluation, or None."""
+    for log in glob.glob(os.path.join(stem, "*", "evaluation_log.json")):
+        try:
+            with open(log) as handle:
+                pass_at_1 = json.load(handle).get("pass@1")
+            samples = glob.glob(os.path.join(os.path.dirname(log), "*_samples_merged.jsonl"))
+            if pass_at_1 is None or not samples:
+                continue
+            with open(samples[0]) as handle:
+                total = len({json.loads(line)["task_id"] for line in handle if line.strip()})
+            return round(pass_at_1 * total), total
+        except (OSError, ValueError, KeyError):
+            continue
+    return None
+
+
 def collect_evals(runs):
     rows = []
     for path in sorted(glob.glob(os.path.join(runs, "eval_results", "*", "*.log"))):
@@ -61,6 +78,16 @@ def collect_evals(runs):
                 if found:
                     accuracy = found
         if accuracy is None:
+            # Code tasks (HumanEval / MBPP) report pass@1 in evaluation_log.json.
+            code = code_task_result(path[: -len(".log")])
+            if code is None:
+                continue
+            correct, total = code
+            rows.append({
+                "run": run, "checkpoint": checkpoint, "dataset": tag + " (pass@1)",
+                "gen_length": length, "block": block, "temperature": temperature,
+                "correct": correct, "total": total, "accuracy": 100.0 * correct / total,
+            })
             continue
         rows.append({
             "run": run, "checkpoint": checkpoint, "dataset": tag,
