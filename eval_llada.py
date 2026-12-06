@@ -346,6 +346,9 @@ class LLaDAEvalHarness(LM):
                 constraints=constraints,
                     )
 
+            # generate() in generate.py returns (token ids, unmasking records).
+            if isinstance(generated_out, tuple):
+                generated_out = generated_out[0]
             generated_answer = self.tokenizer.decode(generated_out[0][prompt.shape[1]:], skip_special_tokens=False)
             for stop_seq in stop_tokens:
                 if stop_seq in generated_answer:
