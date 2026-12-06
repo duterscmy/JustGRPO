@@ -33,6 +33,16 @@ name=$(basename "$run_dir")
 
 declare -A submitted
 
+# A job whose time limit crosses the start of the shutdown reservation never
+# starts.  Close to the shutdown, give the evaluation only the time that is left.
+SHUTDOWN_UTC=${SHUTDOWN_UTC:-2026-12-07 06:50}
+eval_time_args() {
+  local remaining=$(( $(date -u -d "$SHUTDOWN_UTC" +%s) - $(date +%s) ))
+  if (( remaining > 600 && remaining < 6 * 3600 )); then
+    echo "-t $(( remaining / 60 ))"
+  fi
+}
+
 submit_new() {
   local ckpt
   # Only checkpoints announced in the log are complete on disk.
@@ -48,7 +58,8 @@ submit_new() {
       continue
     fi
     local jid
-    if jid=$(sbatch --parsable --gres=gpu:"$EVAL_GPUS" -c $((8 * EVAL_GPUS)) \
+    # shellcheck disable=SC2046
+    if jid=$(sbatch --parsable --gres=gpu:"$EVAL_GPUS" -c $((8 * EVAL_GPUS)) $(eval_time_args) \
                -J "dttrl-ev-${EVAL_TAG:-${TASK:-gsm8k}}-${step}" csd3/sbatch_eval_gsm8k.sh "$ckpt" "$length" "$block" "$temperature"); then
       submitted[$ckpt]=$jid
       echo "$(date '+%F %T') submitted eval job $jid for $name/ckpt-$step"
