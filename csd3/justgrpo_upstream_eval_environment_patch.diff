@@ -1,0 +1,20 @@
+23c23,25
+<     dist.init_process_group(backend="nccl", timeout=timedelta(hours=1))
+---
+>     # Environment patch (AMD/ROCm PyTorch has no NCCL): fall back to gloo.
+>     backend = "nccl" if dist.is_nccl_available() else "gloo"
+>     dist.init_process_group(backend=backend, timeout=timedelta(hours=1))
+225c227,231
+<     dist.barrier(device_ids=[torch.cuda.current_device()])
+---
+>     # Environment patch: device_ids is an NCCL-only argument.
+>     if dist.get_backend() == "nccl":
+>         dist.barrier(device_ids=[torch.cuda.current_device()])
+>     else:
+>         dist.barrier()
+268c274,276
+<     tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
+---
+>     # Environment patch (offline cluster): tokenizer from a local copy of the same model.
+>     tokenizer = AutoTokenizer.from_pretrained(
+>         os.environ.get('LLADA_TOKENIZER_PATH', 'GSAI-ML/LLaDA-8B-Instruct'), trust_remote_code=True)
