@@ -1,4 +1,13 @@
 '''LLaDA evaluation harness with Prophet early exit support.'''
+import os
+import sys
+
+# lm_eval imports its optional vllm backend when vllm is installed.  The
+# container's vllm does not import with the transformers version pinned for
+# this repository, and the backend is not used here: report vllm as absent.
+if os.environ.get("LM_EVAL_HIDE_VLLM", "1") == "1":
+    sys.modules.setdefault("vllm", None)
+
 import accelerate
 import torch
 import re
@@ -94,7 +103,8 @@ class LLaDAEvalHarness(LM):
             self._world_size = 1
 
         self.mask_id = mask_id
-        self.tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
+        # Checkpoint directories may hold weights only; LLADA_TOKENIZER_PATH points at the base model's tokenizer.
+        self.tokenizer = AutoTokenizer.from_pretrained(os.environ.get('LLADA_TOKENIZER_PATH') or model_path, trust_remote_code=True)
 
         self.mc_num = mc_num
         self.batch_size = int(batch_size)
