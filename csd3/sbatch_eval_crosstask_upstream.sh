@@ -53,6 +53,14 @@ for src in "$MODEL_PATH"/*.py; do
   cp "$src" "$tmp" && mv -f "$tmp" "$ckpt/$(basename "$src")"
 done
 
+# Read the weights sequentially first: the loader memory-maps the files, and
+# page faults on the shared filesystem can crawl at about 1 MB/s per process.
+warm_cache() {
+  echo "$(date -u +%T) reading the checkpoint into the page cache"
+  cat "$ckpt"/*.safetensors > /dev/null 2>&1 || true
+  echo "$(date -u +%T) done"
+}
+
 target_dir="$P/runs/dttrl/eval_results/$(basename "$(dirname "$ckpt")")"
 mkdir -p "$target_dir"
 cd "$UPSTREAM" || exit 1
@@ -63,6 +71,7 @@ for task in $tasks; do
     continue
   fi
   echo "---- $(date -u) $task -> $stem.log"
+  warm_cache
   csd3/run_in_container.sh torchrun --standalone --nproc-per-node="$NPROC" eval.py \
     --task "$task" \
     --ckpt_path "$ckpt" \

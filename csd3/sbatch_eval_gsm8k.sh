@@ -61,6 +61,14 @@ eval_one() {
   fi
   echo "Logging to: $stem.log"
 
+  # Read the weights sequentially first.  The loader memory-maps the files, and
+  # page faults on the shared filesystem can crawl at about 1 MB/s per process
+  # (a 30 GB checkpoint then takes hours); a plain sequential read runs at
+  # hundreds of MB/s and leaves the pages in the cache for the loader.
+  echo "$(date -u +%T) reading the checkpoint into the page cache"
+  cat "$model_path"/*.safetensors > /dev/null 2>&1 || true
+  echo "$(date -u +%T) done"
+
   csd3/run_in_container.sh torchrun --standalone --nproc-per-node="$NPROC" eval.py \
     --task "$TASK" \
     --ckpt_path "$model_path" \
