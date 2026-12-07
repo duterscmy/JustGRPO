@@ -16,6 +16,7 @@ gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997,ckpt-000015,gsm8k,256,32,0.0,1103,13
 gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997,ckpt-000020,gsm8k,256,32,0.0,1112,1320,84.24
 gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997,ckpt-000025,gsm8k,256,32,0.0,1139,1320,86.29
 gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997,ckpt-000030,gsm8k,256,32,0.0,1139,1320,86.29
+gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997,ckpt-000035,gsm8k,256,32,0.0,1144,1320,86.67
 math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997,ckpt-000005,math500-ankner,256,32,0.0,198,500,39.6
 math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997,ckpt-000005,math500,256,32,0.0,191,500,38.2
 math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997,ckpt-000010,math500-ankner,256,32,0.0,197,500,39.4

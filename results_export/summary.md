@@ -21,6 +21,7 @@
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000020 | gsm8k | 1112/1320 | 84.24 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000025 | gsm8k | 1139/1320 | 86.29 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000030 | gsm8k | 1139/1320 | 86.29 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | gsm8k | 1144/1320 | 86.67 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000005 | math500 | 191/500 | 38.20 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000010 | math500 | 194/500 | 38.80 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000015 | math500 | 194/500 | 38.80 |
@@ -33,12 +34,6 @@
 | models | LLaDA-Instruct-JustGRPO | gsm8k | 1173/1320 | 88.86 |
 | models | LLaDA-8B-Instruct | math500 | 200/500 | 40.00 |
 | models | LLaDA-8B-Instruct | math500-ankner | 198/500 | 39.60 |
-
-## Checkpoints without an evaluation result (failed, queued or running)
-
-| run | checkpoint | dataset |
-|---|---|---|
-| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | gsm8k |
 
 ## Training steps
 
