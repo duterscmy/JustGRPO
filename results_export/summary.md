@@ -22,6 +22,8 @@
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000025 | gsm8k | 1139/1320 | 86.29 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000030 | gsm8k | 1139/1320 | 86.29 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | gsm8k | 1144/1320 | 86.67 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | humaneval-upstream (pass@1) | 70/164 | 42.68 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | math500-upstream | 210/500 | 42.00 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000005 | math500 | 191/500 | 38.20 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000010 | math500 | 194/500 | 38.80 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | ckpt-000015 | math500 | 194/500 | 38.80 |
