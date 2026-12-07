@@ -9,6 +9,7 @@ Everything needed to analyse the runs without access to the cluster.
 | `train_steps.csv` | One row per training step (reward, vote statistics, sampling attempts, timing). |
 | `groups.csv` | One row per training step and rollout group. |
 | `raw_results_part1.tar.xz` | Raw files as of 2026-12-07 00:50 GMT; the file list is in `raw_results_part1.files.txt`. |
+| `raw_results_part2_arc64.tar.xz` | Added 2026-12-07 01:45 GMT, same layout: the base model's 8-rollout vote probe on ARC-Challenge at generation length 64 (`probe_results/.../arc-test_len64_block1_t0.6_n8_q1172`) and the ARC zero-shot CoT evaluation of the uniform-vote step-35 checkpoint at length 64. |
 
 `raw_results_part1.tar.xz` unpacks to:
 

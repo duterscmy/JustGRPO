@@ -33,6 +33,41 @@ MATH_INSTRUCTION = r"(Please put the final answer in \boxed{} tag, i.e. $\boxed{
 DEFAULT_K_VALUES = (1, 2, 4, 8, 16, 32, 64)
 
 
+def arc_prompt(example):
+    """The zero-shot CoT prompt of lm-eval-yamls/arc_challenge_zeroshot_cot.yaml."""
+    texts = example["choices"]["text"]
+    options = " ".join(f"({letter}) {text}" for letter, text in zip("ABCDE", texts))
+    return f"Q: {example['question'].strip()}\n{options}\nA: Let's think step by step."
+
+
+def arc_target(example):
+    key = str(example["answerKey"])
+    return "ABCD"[int(key) - 1] if key in ("1", "2", "3", "4") else key
+
+
+def extract_arc_choice(response, choice_texts):
+    """Answer letter, following lm-eval's flexible-extract filter for this task:
+    the last "(X)" in the text before a new "Q:"; failing that the last option
+    text quoted, then the last ": X".  "" when nothing is found."""
+    import re
+
+    response = response.split("Q:")[0]
+    matches = re.findall(r"\(([A-Z])\)", response)
+    if matches:
+        return matches[-1]
+    normalize = lambda text: re.sub(r"[^\w\s]", "", text.lower()).strip()
+    text = normalize(response)
+    quoted = [
+        (text.rfind(normalize(choice)), letter)
+        for letter, choice in zip("ABCDE", choice_texts)
+        if normalize(choice) and normalize(choice) in text
+    ]
+    if quoted:
+        return max(quoted)[1]
+    matches = re.findall(r":\s*([A-E])\b", response)
+    return matches[-1] if matches else ""
+
+
 def atomic_write_json(path, payload):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -536,14 +571,19 @@ def evaluate_one_question(
     extract_answer_fn,
     extract_ground_truth_fn,
     math_equal_fn,
+    apply_chat_template=True,
 ):
     import torch
 
-    prompt_text = tokenizer.apply_chat_template(
-        [[{"role": "user", "content": question}]],
-        add_generation_prompt=True,
-        tokenize=False,
-    )
+    if apply_chat_template:
+        prompt_text = tokenizer.apply_chat_template(
+            [[{"role": "user", "content": question}]],
+            add_generation_prompt=True,
+            tokenize=False,
+        )
+    else:
+        # Raw prompt, as the lm-eval harness feeds it (eval_llada.py default).
+        prompt_text = [question]
     prompt_ids = tokenizer(
         prompt_text,
         return_tensors="pt",
@@ -874,12 +914,14 @@ def parse_args():
     parser.add_argument("--output_dir", required=True)
     parser.add_argument(
         "--task",
-        choices=["gsm8k", "math500"],
+        choices=["gsm8k", "math500", "arc"],
         default="gsm8k",
         help=(
             "gsm8k: fields question/answer, ground truth after '####'. "
             "math500: fields problem/solution, boxed ground truth, and the "
-            "same \\boxed{} instruction suffix used by collate_fn_math."
+            "same \\boxed{} instruction suffix used by collate_fn_math. "
+            "arc: ARC multiple choice with the zero-shot CoT prompt of the "
+            "lm-eval task, no chat template, answer = last \"(X)\"."
         ),
     )
     parser.add_argument("--dataset_path", default="gsm8k")
@@ -1067,11 +1109,20 @@ def main():
                     ground_truth_cot = example["solution"]
                     ground_truth_fn = lambda cot: parse_ground_truth(cot)[1]
                     equal_fn = lambda a, b: math_equal(a, b, timeout=True)
+                elif args.task == "arc":
+                    question_text = arc_prompt(example)
+                    ground_truth_cot = arc_target(example)
+                    ground_truth_fn = lambda letter: letter
+                    equal_fn = lambda a, b: a == b
+                    choice_texts = list(example["choices"]["text"])
+                    answer_fn = lambda response: extract_arc_choice(response, choice_texts)
                 else:
                     question_text = example["question"]
                     ground_truth_cot = example["answer"]
                     ground_truth_fn = extract_answer_gsm8k
                     equal_fn = math_equal
+                if args.task != "arc":
+                    answer_fn = extract_answer
                 row = evaluate_one_question(
                     model=model,
                     tokenizer=tokenizer,
@@ -1082,16 +1133,17 @@ def main():
                     args=args,
                     device=device,
                     eos_token_id=eos_token_id,
-                    extract_answer_fn=extract_answer,
+                    extract_answer_fn=answer_fn,
                     extract_ground_truth_fn=ground_truth_fn,
                     math_equal_fn=equal_fn,
+                    apply_chat_template=args.task != "arc",
                 )
                 # Keep dataset metadata (e.g. MATH level/subject) for
                 # stratified analysis.
                 row["meta"] = {
                     key: (value.item() if hasattr(value, "item") else value)
                     for key, value in example.items()
-                    if key in ("level", "subject", "unique_id")
+                    if key in ("level", "subject", "unique_id", "id")
                 }
                 rank_file.write(
                     json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
