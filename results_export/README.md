@@ -1,0 +1,28 @@
+# Exported results
+
+Everything needed to analyse the runs without access to the cluster.
+
+| File | Contents |
+|---|---|
+| `summary.md` | One table per run: GSM8K / MATH-500 accuracy per checkpoint, training statistics per step. Written by `csd3/export_results.py`. |
+| `evals.csv` | One row per evaluation (run, checkpoint, task, settings, correct, total, accuracy). |
+| `train_steps.csv` | One row per training step (reward, vote statistics, sampling attempts, timing). |
+| `groups.csv` | One row per training step and rollout group. |
+| `raw_results_part1.tar.xz` | Raw files as of 2026-12-07 00:50 GMT; the file list is in `raw_results_part1.files.txt`. |
+
+`raw_results_part1.tar.xz` unpacks to:
+
+- `eval_results/<run>/<checkpoint>.<task>.<length>.<block>.t<temperature>/` — `evaluation_log.json` and
+  `per_question.rank*.jsonl` (question, model output, extracted answer, correct) for every GSM8K and
+  MATH-500 evaluation; `humaneval_samples_merged.jsonl` and `mbpp_samples_merged.jsonl` for the code
+  tasks; the lm-eval `results_*.json` and `samples_*.jsonl` for ARC-Challenge zero-shot CoT; and the
+  evaluation logs next to them.
+- `probe_results/` — the base model's 8-rollout vote probes (`probe_details.jsonl` has the eight answers,
+  confidences and the majority per question).
+- `<run>/group_stats.rank*.jsonl` — per-group training statistics.
+- `<run>.log` — full training logs.
+
+Paired comparisons can be recomputed from the unpacked tree with
+`DTTRL_RUNS=<unpacked directory> python3 csd3/paired_compare.py ...`.
+
+Model checkpoints are not here (30 GB each); they stay on the cluster's project storage.
