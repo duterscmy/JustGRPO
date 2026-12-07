@@ -34,6 +34,12 @@
 | models | LLaDA-8B-Instruct | math500 | 200/500 | 40.00 |
 | models | LLaDA-8B-Instruct | math500-ankner | 198/500 | 39.60 |
 
+## Checkpoints without an evaluation result (failed, queued or running)
+
+| run | checkpoint | dataset |
+|---|---|---|
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | ckpt-000035 | gsm8k |
+
 ## Training steps
 
 | run | step | reward | grad_norm | sampled_groups | accepted_groups | valid_candidate_rate | reused_groups | gate_rejected_groups | dlogp_abs |
@@ -110,6 +116,9 @@
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 30 | 0.9186 | 0.4168 | 344 | 32 | 0.244 |  |  | 0.0066 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 31 | 0.9201 | 0.353 | 216 | 32 | 0.259 |  |  | 0.0059 |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 32 | 0.9286 | 0.3706 | 252 | 32 | 0.222 |  |  | 0.0072 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 33 | 0.9207 | 0.4092 | 268 | 32 | 0.239 |  |  | 0.0139 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 34 | 0.9378 | 0.396 | 396 | 32 | 0.21 |  |  | 0.0146 |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 35 | 0.934 | 0.3637 | 360 | 32 | 0.206 |  |  | 0.0095 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 1 | 0.5479 | 0.4318 | 180 | 32 | 0.244 | 18 | 103 | 0.0125 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 2 | 0.5234 | 0.4278 | 160 | 32 | 0.263 | 17 | 95 | 0.0248 |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 3 | 0.5497 | 0.4762 | 176 | 32 | 0.261 | 18 | 100 | 0.0104 |
@@ -209,7 +218,9 @@ Source 'rank 0' = only the groups printed by rank 0 (can be a fixed subset of th
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 30 | rank 0 | 86 | 87.6 | 88.4 | 20 | 50.0 | 10 | 70.0 |  |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 31 | rank 0 | 54 | 82.2 | 85.2 | 14 | 57.1 | 8 | 75.0 |  |
 | gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 32 | rank 0 | 63 | 83.9 | 85.7 | 18 | 55.6 | 14 | 71.4 |  |
-| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 33 | rank 0 | 32 | 94.9 | 96.9 | 5 | 80.0 | 5 | 80.0 |  |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 33 | rank 0 | 67 | 91.0 | 94.0 | 15 | 73.3 | 13 | 84.6 |  |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 34 | rank 0 | 99 | 88.0 | 89.9 | 14 | 64.3 | 9 | 77.8 |  |
+| gsm8k_ar_t0.6_lr5e-6_wvote_dynamic_seed1997 | 35 | rank 0 | 90 | 87.6 | 90.0 | 19 | 63.2 | 13 | 69.2 |  |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 1 | rank 0 | 45 | 40.6 | 53.3 | 35 | 42.9 | 14 | 42.9 |  |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 2 | rank 0 | 40 | 26.6 | 30.0 | 34 | 20.6 | 9 | 44.4 |  |
 | math500_ar_t0.6_lr5e-6_majvote_gate5_dynamic_seed1997 | 3 | rank 0 | 44 | 34.4 | 45.5 | 37 | 35.1 | 8 | 62.5 |  |
